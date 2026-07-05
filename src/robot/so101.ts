@@ -56,7 +56,7 @@ export const SO101_HOME: number[] = [
   -1.2, // shoulder_lift
   1.2, // elbow_flex
   0.9, // wrist_flex
-  1.5708, // wrist_roll — 90° CCW (viewed from the front), matching the example app's SO-101 home
+  -1.5708, // wrist_roll — 90° CW (viewed from the front): the natural home orientation
   GRIPPER_OPEN, // gripper starts open
 ];
 

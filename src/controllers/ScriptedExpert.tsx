@@ -164,6 +164,34 @@ export const ScriptedExpert = forwardRef<ExpertHandle, { ik: IkContextValue | nu
       await sleep(dwellMs);
     };
 
+    /** Ramp the gripper to `value` over `rampMs` (instead of a step jump), so the
+     * release doesn't flick the cube. */
+    const rampGripper = async (value: number, rampMs = 300, settleMs = 250) => {
+      const from = gripperTargetRef.current;
+      const steps = Math.max(1, Math.round(rampMs / 33));
+      for (let s = 1; s <= steps; s++) {
+        gripperTargetRef.current = from + ((value - from) * s) / steps;
+        await sleep(33);
+      }
+      await sleep(settleMs);
+    };
+
+    /** Glide the IK target from its current position to `pos` over `ms` — a smooth
+     * constant-velocity path instead of a step target the IK chases at full speed. */
+    const glideTo = async (label: string, pos: THREE.Vector3, ms: number, eps = 0.012) => {
+      if (!ik) return false;
+      ik.setIkEnabled(true);
+      const target = ik.ikTargetRef.current;
+      const from = target.position.clone();
+      const steps = Math.max(1, Math.round(ms / 33));
+      target.quaternion.copy(GRASP_DOWN);
+      for (let s = 1; s <= steps; s++) {
+        target.position.lerpVectors(from, pos, s / steps);
+        await sleep(33);
+      }
+      return moveTo(label, pos, { eps, timeoutMs: 900 });
+    };
+
     const placeCube = (x: number, y: number) => {
       const model = modelRef.current;
       const data = dataRef.current;
@@ -234,14 +262,40 @@ export const ScriptedExpert = forwardRef<ExpertHandle, { ik: IkContextValue | nu
         // XY target (the site Z floor is enforced by the IK; don't servo Z or it
         // diverges chasing a pocket that can't physically go lower).
         await moveTo('descend', new THREE.Vector3(tgt.x, tgt.y, c.z + GRASP_DZ), { eps: 0.008, timeoutMs: 1800 });
+        // Re-center the pocket AT grasp depth: the pocket-vs-site offset changes
+        // between hover and grasp height (wrist articulation), so the hover-tuned
+        // XY can leave the fixed jaw poking the cube — the source of one-sided
+        // grasps. A pass or two of the same servo here centers the actual pocket.
+        for (let k = 0; k < 2; k++) {
+          const pk = readPocketCenter();
+          const cc = readCubePos();
+          if (!pk || !cc) break;
+          const ex = cc.x - pk.x;
+          const ey = cc.y - pk.y;
+          if (Math.hypot(ex, ey) < 0.004) break;
+          tgt.x += ex;
+          tgt.y += ey;
+          await moveTo('re-center', new THREE.Vector3(tgt.x, tgt.y, c.z + GRASP_DZ), { eps: 0.006, timeoutMs: 1200 });
+        }
         await sleep(150);
-        await setGripper(GRIPPER_CLOSED, 600);
+        // Ramped close: squeeze gradually so the moving jaw seats the cube against
+        // the fixed jaw (a step-close can knock it into a one-sided catch).
+        await rampGripper(GRIPPER_CLOSED, 450, 300);
         bothJaws = await sampleTwoSided(5);
         await moveTo('lift', new THREE.Vector3(tgt.x, tgt.y, c.z + LIFT_DZ));
         afterLift = readCubePos();
         lifted = !!afterLift && afterLift.z > cube.z + LIFT_THRESHOLD;
-        if (!(bothJaws && lifted) && attempt < 2)
+        if (!(bothJaws && lifted) && attempt < 2) {
           console.log(`EXPERT regrasp (attempt ${attempt + 1}: bothJaws=${bothJaws} lifted=${lifted})`);
+          // Release whatever is held (a one-sided grasp can carry the cube up) and
+          // let the cube settle back to rest before re-approaching — otherwise the
+          // next attempt hovers over a mid-air cube position.
+          gripperTargetRef.current = GRIPPER_OPEN;
+          await sleep(400);
+          const c2 = readCubePos();
+          if (c2) await moveTo('re-hover', new THREE.Vector3(c2.x, c2.y, CUBE_REST_Z + HOVER_DZ), { eps: 0.012, timeoutMs: 1500 });
+          await sleep(300);
+        }
       }
 
       // 5. move over the drop target, tracking that the grasp is held throughout
@@ -264,30 +318,32 @@ export const ScriptedExpert = forwardRef<ExpertHandle, { ik: IkContextValue | nu
       const carried = readCubePos();
       const held = !!carried && carried.z > cube.z + LIFT_THRESHOLD && grasped();
 
-      // 6. lower + release
-      await moveTo('place', new THREE.Vector3(dropX, dropY, cube.z + 0.02), { eps: 0.015 });
-      await setGripper(GRIPPER_OPEN, 400);
-      // 7. retreat straight UP off the cube (the arm's reach ceiling is ~0.90, so
-      //    this clears it by only ~10cm — not enough to fold home directly above).
-      await moveTo('retreat', new THREE.Vector3(dropX, dropY, cube.z + 0.12));
+      // 6. lower + release — two-stage for a gentle, precise drop: settle the XY
+      //    directly above the pad first, then GLIDE down the last few cm so the
+      //    cube touches down instead of being dropped, and ramp the gripper open
+      //    so the release doesn't flick it.
+      await moveTo('pre-place', new THREE.Vector3(dropX, dropY, cube.z + 0.045), { eps: 0.010 });
+      await glideTo('place', new THREE.Vector3(dropX, dropY, cube.z + 0.012), 550, 0.010);
+      await rampGripper(GRIPPER_OPEN, 300, 250);
+      // 7. retreat: smooth glide straight UP off the cube (slightly quicker than the
+      //    old step-target retreat, without the initial jerk).
+      await glideTo('retreat', new THREE.Vector3(dropX, dropY, cube.z + 0.12), 450, 0.02);
       // 7b. pull the gripper BACK toward the base (−X) at the same height, so the
       //     home-fold below doesn't start directly above the cube. Makes the terminal
       //     pose (gripper retracted, far from the cube) visually distinct from the
       //     "about to place" pose — which should help the policy tell "done" apart
       //     from "place again" instead of looping a second place at the terminal.
-      await moveTo('clear', new THREE.Vector3(BASE_XY[0] + 0.13, dropY, cube.z + 0.12), {
-        eps: 0.02,
-      });
-      // 8. settle to the home/neutral pose. Gentle ramp (small gain, more steps) so
-      //    the demo terminal is smooth, not a jerk. (Arm via direct ctrl with IK
-      //    disabled — IK owns these actuators cooperatively.)
+      await glideTo('clear', new THREE.Vector3(BASE_XY[0] + 0.13, dropY, cube.z + 0.12), 400, 0.02);
+      // 8. settle to the home/neutral pose. Gentle ramp so the demo terminal is
+      //    smooth, not a jerk — slightly quicker than before. (Arm via direct ctrl
+      //    with IK disabled — IK owns these actuators cooperatively.)
       ik?.setIkEnabled(false);
-      for (let s = 0; s < 34; s++) {
+      for (let s = 0; s < 26; s++) {
         const d = dataRef.current;
-        if (d) for (let i = 0; i < SO101_ARM_DOF; i++) d.ctrl[i] += (SO101_HOME[i] - d.ctrl[i]) * 0.13;
+        if (d) for (let i = 0; i < SO101_ARM_DOF; i++) d.ctrl[i] += (SO101_HOME[i] - d.ctrl[i]) * 0.15;
         await sleep(33);
       }
-      await sleep(700); // hold at neutral so the recorder captures a stable end
+      await sleep(600); // hold at neutral so the recorder captures a stable end
 
       const finalCube = readCubePos();
       const placed =
