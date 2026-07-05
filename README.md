@@ -18,27 +18,6 @@ Two policy backends, selectable in the HUD:
   LoRA-fine-tuned on the same data, served on a GPU and called over HTTP (set
   `VITE_MOLMO_ENDPOINT` or enter the URL in the HUD).
 
-### Molmo: camera count matters — use 2, not 3
-
-Molmo works **well** in `MolmoAct2-SO100_101`'s pretrained camera configuration —
-**2 cameras (wrist + front)** — where a light LoRA fine-tune (even on a small
-dataset) grasps reliably. Adding a **3rd camera (side)** to match the ACT setup
-**regressed it badly** — twitchy, near-zero grasps — even though training loss
-still converged (loss is computed on the training data and doesn't reveal a
-mishandled extra input the base model wasn't pretrained for).
-
-So: **the 3-camera setup is for ACT** (there it's the *more* reliable model);
-**Molmo should stay on 2 cameras (wrist + front)**. To restore the good Molmo,
-re-fine-tune on the `wrist,front` subset of the dataset
-(`build_lerobot_dataset.py --cameras wrist,front`) and serve with
-`CAMERAS=wrist,front`; `MolmoPolicy` then sends those two views.
-
-Independent of camera count, Molmo is **slow + bursty by construction**:
-~3s/inference over the network, run receding-horizon (infer a chunk → replay →
-replace), so the arm moves in stop-start bursts. That's inherent to a big remote
-VLA and no client change removes it — it's a tradeoff against ACT's free,
-fast, in-browser execution.
-
 ## How it works
 
 ```
@@ -54,8 +33,6 @@ MujocoProvider → MujocoCanvas (sim) → the selected policy drives ctrl each s
   policies drive the arm with **no IK** — the real test of the controller.
 - **`src/policies/`** — `BrowserActPolicy` (manifest-driven ONNX, one component
   per selected model) and `MolmoPolicy` (remote VLA over HTTP).
-- **`src/controllers/PolicyAutoFinish.tsx`** — pauses the sim once the cube is
-  placed, so an out-of-distribution policy can't nudge it afterward.
 
 Search params (zod-validated, `src/router.tsx`): `?mode=act|molmo|expert|teleop`,
 `?run=1`, `?cams=0`, `?molmo=<url>`.
