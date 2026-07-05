@@ -179,10 +179,14 @@ export function BrowserActPolicy({
   // reset) so re-runs work without reloading the session, and (2) detect a genuine
   // completed place and fire onDone — which stops the rollout before ACT's terminal
   // grip-looping (it keeps re-grasping because it can't perceive "done") can swipe
-  // the cube. "Done" = the cube was lifted, is now back down on the table, AND the
-  // gripper is open (released) — held for a short dwell so a transient doesn't fire.
+  // the cube. "Done" = the cube was lifted, is now back down on the table, the
+  // gripper is open (released), AND the arm has retreated well clear of the cube —
+  // held for a dwell. The retreat requirement means the policy has to finish the
+  // demonstrated pull-back on its own; stopping at the release would cut the
+  // rollout the moment the cube touches down.
   const lastTimeRef = useRef(0);
   const cubeRef = useRef(-1);
+  const gripperRef = useRef(-1);
   const liftedRef = useRef(false);
   const doneSinceRef = useRef<number | null>(null);
   const firedRef = useRef(false);
@@ -197,15 +201,28 @@ export function BrowserActPolicy({
     if (!enabled || firedRef.current || !onDone) return;
 
     if (cubeRef.current < 0) cubeRef.current = findBodyByName(model, 'red_cube');
+    if (gripperRef.current < 0) gripperRef.current = findBodyByName(model, 'gripper');
     const id = cubeRef.current;
     if (id < 0) return;
     const cz = data.xpos[id * 3 + 2];
     if (cz > CUBE_REST_Z + 0.03) liftedRef.current = true;
     const released = data.ctrl[GRIPPER_INDEX] > 1.0; // gripper commanded open
     const settled = cz < CUBE_REST_Z + 0.02; // cube back down on the table
-    if (liftedRef.current && released && settled) {
+    // Retreated = gripper body at least 10cm from the cube (the expert's demos end
+    // with a pull-back toward the base + fold home, so a policy that finished the
+    // task cleanly always satisfies this; one that hovers over the cube doesn't).
+    let retreated = false;
+    if (gripperRef.current >= 0) {
+      const g = gripperRef.current * 3;
+      const c = id * 3;
+      const dx = data.xpos[g] - data.xpos[c];
+      const dy = data.xpos[g + 1] - data.xpos[c + 1];
+      const dz = data.xpos[g + 2] - data.xpos[c + 2];
+      retreated = dx * dx + dy * dy + dz * dz > 0.1 * 0.1;
+    }
+    if (liftedRef.current && released && settled && retreated) {
       if (doneSinceRef.current == null) doneSinceRef.current = data.time;
-      else if (data.time - doneSinceRef.current > 0.4) {
+      else if (data.time - doneSinceRef.current > 1.2) {
         firedRef.current = true;
         onDone();
       }

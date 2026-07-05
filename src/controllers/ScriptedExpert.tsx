@@ -159,11 +159,6 @@ export const ScriptedExpert = forwardRef<ExpertHandle, { ik: IkContextValue | nu
       }
     };
 
-    const setGripper = async (value: number, dwellMs = 350) => {
-      gripperTargetRef.current = value;
-      await sleep(dwellMs);
-    };
-
     /** Ramp the gripper to `value` over `rampMs` (instead of a step jump), so the
      * release doesn't flick the cube. */
     const rampGripper = async (value: number, rampMs = 300, settleMs = 250) => {
