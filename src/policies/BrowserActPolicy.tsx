@@ -112,10 +112,16 @@ export function BrowserActPolicy({
     let cancelled = false;
     setReady(false);
     setStatus('loading…');
-    // Single-thread SIMD WASM with the exact bundled artifacts. In-browser speed
-    // is bound by the MuJoCo sim + offscreen camera renders, not the ONNX run.
+    // Multi-thread SIMD WASM with the exact bundled artifacts (the app is
+    // cross-origin isolated, so wasm threads are available). Inference stays ON
+    // the main thread deliberately: the sim clock freezes while a chunk computes,
+    // so the policy sees effectively-instant inference — proxying to a worker
+    // keeps the page smooth but lets the sim run ahead of the plan, which
+    // measurably degrades placement (2/4 vs 7/8). Threads instead shrink the
+    // blocking stall ~3x, turning the chunk-boundary freeze into a brief tick.
     ort.env.wasm.simd = true;
-    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.proxy = false;
+    ort.env.wasm.numThreads = Math.min(4, Math.max(1, (navigator.hardwareConcurrency ?? 2) - 2));
     ort.env.wasm.wasmPaths = { mjs: ortWasmMjsUrl, wasm: ortWasmUrl };
     createOnnxPolicySession({
       manifestUrl,
@@ -153,7 +159,13 @@ export function BrowserActPolicy({
       feeds.state = new ort.Tensor('float32', Float32Array.from(stateNorm), [1, SO101_NUM_ACTUATORS]);
       for (const cam of modelCameras) {
         const t = tensors[cam.key];
-        const data = normalize(Array.from(t.data), norm?.inputs?.[cam.key], 3);
+        // The capture tensors are LINEAR color, but the training PNGs (recorder
+        // dataURLs) are sRGB-encoded — a ~0.82 vs ~0.63 mean-brightness gap that
+        // is badly out-of-distribution for the policy. Encode to sRGB to match.
+        const srgb = Array.from(t.data, (v) =>
+          v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055,
+        );
+        const data = normalize(srgb, norm?.inputs?.[cam.key], 3);
         feeds[cam.key] = new ort.Tensor('float32', Float32Array.from(data), [1, 3, cam.height, cam.width]);
       }
 

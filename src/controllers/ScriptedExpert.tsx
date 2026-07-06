@@ -275,7 +275,7 @@ export const ScriptedExpert = forwardRef<ExpertHandle, { ik: IkContextValue | nu
         await sleep(150);
         // Ramped close: squeeze gradually so the moving jaw seats the cube against
         // the fixed jaw (a step-close can knock it into a one-sided catch).
-        await rampGripper(GRIPPER_CLOSED, 450, 300);
+        await rampGripper(GRIPPER_CLOSED, 300, 250);
         bothJaws = await sampleTwoSided(5);
         await moveTo('lift', new THREE.Vector3(tgt.x, tgt.y, c.z + LIFT_DZ));
         afterLift = readCubePos();
@@ -306,7 +306,10 @@ export const ScriptedExpert = forwardRef<ExpertHandle, { ik: IkContextValue | nu
           dropY = tp[1];
         }
       }
-      await moveTo('carry', new THREE.Vector3(dropX, dropY, cube.z + LIFT_DZ));
+      // Loose eps: the carry is a waypoint, not a precision target — the tight
+      // default made every carry burn its full timeout holding still at the IK
+      // residual, a dead-still segment the policy then imitates.
+      await moveTo('carry', new THREE.Vector3(dropX, dropY, cube.z + LIFT_DZ), { eps: 0.025 });
       // held := cube still up at the drop point AND still gripped by both jaws.
       // (We now require a genuine two-sided grip — see `success` — so one-sided
       // pokes that happen to carry the cube no longer pollute the dataset.)
@@ -318,27 +321,27 @@ export const ScriptedExpert = forwardRef<ExpertHandle, { ik: IkContextValue | nu
       //    cube touches down instead of being dropped, and ramp the gripper open
       //    so the release doesn't flick it.
       await moveTo('pre-place', new THREE.Vector3(dropX, dropY, cube.z + 0.045), { eps: 0.010 });
-      await glideTo('place', new THREE.Vector3(dropX, dropY, cube.z + 0.012), 550, 0.010);
-      await rampGripper(GRIPPER_OPEN, 300, 250);
+      await glideTo('place', new THREE.Vector3(dropX, dropY, cube.z + 0.012), 380, 0.010);
+      await rampGripper(GRIPPER_OPEN, 250, 200);
       // 7. retreat: smooth glide straight UP off the cube (slightly quicker than the
-      //    old step-target retreat, without the initial jerk).
-      await glideTo('retreat', new THREE.Vector3(dropX, dropY, cube.z + 0.12), 450, 0.02);
+      //    old step-target retreat, without the initial jerk). Loose eps — waypoint.
+      await glideTo('retreat', new THREE.Vector3(dropX, dropY, cube.z + 0.12), 300, 0.07);
       // 7b. pull the gripper BACK toward the base (−X) at the same height, so the
       //     home-fold below doesn't start directly above the cube. Makes the terminal
       //     pose (gripper retracted, far from the cube) visually distinct from the
       //     "about to place" pose — which should help the policy tell "done" apart
       //     from "place again" instead of looping a second place at the terminal.
-      await glideTo('clear', new THREE.Vector3(BASE_XY[0] + 0.13, dropY, cube.z + 0.12), 400, 0.02);
+      await glideTo('clear', new THREE.Vector3(BASE_XY[0] + 0.13, dropY, cube.z + 0.12), 300, 0.07);
       // 8. settle to the home/neutral pose. Gentle ramp so the demo terminal is
       //    smooth, not a jerk — slightly quicker than before. (Arm via direct ctrl
       //    with IK disabled — IK owns these actuators cooperatively.)
       ik?.setIkEnabled(false);
-      for (let s = 0; s < 26; s++) {
+      for (let s = 0; s < 20; s++) {
         const d = dataRef.current;
-        if (d) for (let i = 0; i < SO101_ARM_DOF; i++) d.ctrl[i] += (SO101_HOME[i] - d.ctrl[i]) * 0.15;
+        if (d) for (let i = 0; i < SO101_ARM_DOF; i++) d.ctrl[i] += (SO101_HOME[i] - d.ctrl[i]) * 0.19;
         await sleep(33);
       }
-      await sleep(600); // hold at neutral so the recorder captures a stable end
+      await sleep(500); // hold at neutral so the recorder captures a stable end
 
       const finalCube = readCubePos();
       const placed =
