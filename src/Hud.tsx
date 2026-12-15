@@ -57,6 +57,7 @@ export function Hud(props: HudProps) {
   const { mode, setMode, running, setRunning, gizmo, setGizmo } = props;
   const isPolicy = POLICY_MODES.includes(mode);
   const [policyStatus, setPolicyStatus] = useState('');
+  const [shapeStats, setShapeStats] = useState<Window['__shapeStats']>();
   // The ~137MB ONNX loads on select; __actStatus reads "loading…" until ready.
   const policyLoading = isActModel(mode) && /loading/i.test(policyStatus);
 
@@ -64,6 +65,7 @@ export function Hud(props: HudProps) {
   useEffect(() => {
     const id = setInterval(() => {
       setPolicyStatus(isActModel(mode) ? window.__actStatus ?? '' : mode === 'molmo' ? 'remote VLA' : '');
+      setShapeStats(window.__shapeStats);
     }, 400);
     return () => clearInterval(id);
   }, [mode]);
@@ -73,6 +75,21 @@ export function Hud(props: HudProps) {
       <div style={{ padding: '13px 14px 4px' }}>
         <div style={{ fontWeight: 800, fontSize: 15, letterSpacing: 0.2 }}>SO-101 Policy Lab</div>
         <div style={{ color: '#64748b', fontSize: 11, marginTop: 1 }}>train + run policies in the browser</div>
+      </div>
+
+      <div style={section}>
+        <div style={heading}>SHAPE safety gate</div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, textAlign: 'center' }}>
+          {([['execute', '#22c55e'], ['retime', '#f59e0b'], ['reject', '#ef4444']] as const).map(([name, color]) => (
+            <div key={name} style={{ background: 'rgba(51,65,85,0.55)', borderRadius: 7, padding: '7px 3px' }}>
+              <div style={{ color, fontWeight: 800, fontSize: 16 }}>{shapeStats?.[name] ?? 0}</div>
+              <div style={{ color: '#94a3b8', fontSize: 10 }}>{name}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{ color: '#94a3b8', fontSize: 11, marginTop: 7 }}>
+          {shapeStats ? `${shapeStats.steps} steps · ${shapeStats.rate_hz.toFixed(1)} Hz` : 'waiting for simulation'}
+        </div>
       </div>
 
       {/* Policy */}

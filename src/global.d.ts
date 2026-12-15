@@ -37,5 +37,6 @@ declare global {
     __lab?: LabBridge;
     /** Latest in-browser ACT status (loading / model shape / errors). */
     __actStatus?: string;
+    __shapeStats?: { execute: number; retime: number; reject: number; steps: number; rate_hz: number };
   }
 }

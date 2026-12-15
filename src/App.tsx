@@ -26,6 +26,7 @@ import type { ExpertHandle } from './controllers/ScriptedExpert';
 import { Recorder } from './recording/Recorder';
 import type { RecorderHandle } from './recording/Recorder';
 import { BrowserActPolicy } from './policies/BrowserActPolicy';
+import { ShapeSafetyGate } from './controllers/ShapeSafetyGate';
 import { ACT_MODELS, isActModel } from './policies/actModels';
 import { MolmoPolicy } from './policies/MolmoPolicy';
 import { sampleCubeXY } from './robot/so101';
@@ -123,6 +124,7 @@ function SceneChildren({
       {controlMode === 'teleop' && <SO101Controller ik={ik} />}
       {/* Expert is always mounted but idle unless an episode is running. */}
       <ScriptedExpert ik={ik} ref={expertRef} />
+      <ShapeSafetyGate />
       {/* Learned ACT policy — mounted whenever its model is selected (keyed by id
           so switching models swaps the ONNX session) and gated by `enabled`. The
           ~137MB session loads once on select and stays warm across Run/Stop/Reset;
