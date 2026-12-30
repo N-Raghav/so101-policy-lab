@@ -88,7 +88,7 @@ export function Hud(props: HudProps) {
           ))}
         </div>
         <div style={{ color: '#94a3b8', fontSize: 11, marginTop: 7 }}>
-          {shapeStats ? `${shapeStats.steps} steps · ${shapeStats.rate_hz.toFixed(1)} Hz` : 'waiting for simulation'}
+          {shapeStats ? `${shapeStats.steps} decisions (35 ms ticks) · ${shapeStats.rate_hz.toFixed(1)} Hz` : 'waiting for simulation'}
         </div>
       </div>
 
